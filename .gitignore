@@ -1,0 +1,5 @@
+.pytest_cache/
+__pycache__/
+*.py[cod]
+
+Wan2.2/.git_upstream_backup/
