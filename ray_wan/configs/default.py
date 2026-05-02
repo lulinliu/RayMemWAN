@@ -66,6 +66,14 @@ class MultiViewModelConfig:
     sample_guide_scale_low: float = 3.5
     sample_guide_scale_high: float = 3.5
     sample_shift: float = 5.0
+    view_dropout_active_targets: int = 5
+
+    def __post_init__(self) -> None:
+        if self.view_dropout_active_targets not in (3, 5):
+            raise ValueError(
+                "view_dropout_active_targets must be 3 or 5 in V1.1, "
+                f"got {self.view_dropout_active_targets}"
+            )
 
 
 @dataclass(frozen=True)
@@ -102,7 +110,7 @@ class DistributedConfig:
 @dataclass(frozen=True)
 class DataConfig:
     data_root: Path = LONGTAIL_ROOT / "data_ft" / "by_uuid"
-    text_emb_cache_root: Path = REPO_ROOT / "text_cache"
+    text_emb_cache_root: Path = LONGTAIL_ROOT / "BEV_WAN" / "text_cache"
     uuid_allowlist_json: Path | None = None
     clip_length: int = 81
     output_size: tuple[int, int] = (480, 832)
@@ -114,6 +122,16 @@ class DataConfig:
     text_drop_prob: float = 0.10
     max_items: int | None = None
     num_workers: int = 4
+
+
+@dataclass(frozen=True)
+class LatentCacheConfig:
+    use_latent_cache: bool = False
+    latent_cache_root: Path | None = None
+    cache_version: str = "latent_t41_stride4_v1"
+    clip_length: int = 41
+    front_stride: int = 4
+    clips_per_uuid: int = 3
 
 
 @dataclass(frozen=True)
@@ -189,6 +207,7 @@ class TrainConfig:
     optim: MultiViewOptimConfig = field(default_factory=MultiViewOptimConfig)
     distributed: DistributedConfig = field(default_factory=DistributedConfig)
     data: DataConfig = field(default_factory=DataConfig)
+    latent_cache: LatentCacheConfig = field(default_factory=LatentCacheConfig)
     run: RunConfig = field(default_factory=RunConfig)
     inference: InferenceConfig = field(default_factory=InferenceConfig)
     checkpoints: CheckpointConfig = field(default_factory=CheckpointConfig)

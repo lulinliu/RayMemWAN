@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 
 import torch
 
@@ -60,6 +61,25 @@ def test_ddp_contract_kwargs_are_fixed() -> None:
     assert kwargs["find_unused_parameters"] is True
     assert kwargs["gradient_as_bucket_view"] is True
     assert kwargs["static_graph"] is False
+
+
+def test_default_master_port_uses_slurm_job_id(monkeypatch) -> None:
+    from ray_wan.training.distributed import default_master_port
+
+    monkeypatch.setenv("SLURM_JOB_ID", "93041")
+
+    assert default_master_port() == "53041"
+
+
+def test_existing_master_port_is_preserved(monkeypatch) -> None:
+    from ray_wan.training.distributed import ensure_master_port
+
+    monkeypatch.setenv("MASTER_PORT", "23456")
+    monkeypatch.setenv("SLURM_JOB_ID", "93041")
+
+    ensure_master_port()
+
+    assert os.environ["MASTER_PORT"] == "23456"
 
 
 def test_flow_match_scheduler_mapping_and_inverse() -> None:

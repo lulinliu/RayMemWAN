@@ -1,0 +1,56 @@
+#!/bin/bash
+#SBATCH --job-name=raywan-p62-1p3b-cov1g
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --gres=gpu:H200:1
+#SBATCH --cpus-per-task=8
+#SBATCH --time=01:00:00
+#SBATCH --qos=high
+#SBATCH --exclude=dgx002
+#SBATCH --output=logs/stage_a41_p62_vace_1p3b_lcache_1g_coverage_%j.out
+#SBATCH --error=logs/stage_a41_p62_vace_1p3b_lcache_1g_coverage_%j.err
+
+set -euo pipefail
+
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export PYTHONUNBUFFERED=1
+
+cd /scratch/project/prj-02-phai-lab/lulin/longtail/Ray_WAN
+mkdir -p logs outputs
+export PYTHONPATH="$(pwd)${PYTHONPATH:+:${PYTHONPATH}}"
+
+WAN21_VACE_DIR="${WAN21_VACE_DIR:-checkpoints/Wan2.1-VACE-1.3B}"
+OUTPUT_DIR="${OUTPUT_DIR:-outputs/stage_a41_p62_vace_1p3b_lcache_1g_coverage_${SLURM_JOB_ID}}"
+LATENT_CACHE_ROOT="${LATENT_CACHE_ROOT:-cache/latent_t41_stride4_v1}"
+NUM_STEPS="${NUM_STEPS:-5}"
+NUM_WORKERS="${NUM_WORKERS:-2}"
+TARGET_VIEW_SEQUENCE="${TARGET_VIEW_SEQUENCE:-1,2,3,4,5}"
+FRONT_NOISE_PROB="${FRONT_NOISE_PROB:-0.05}"
+NEIGHBOR_NOISE_PROB="${NEIGHBOR_NOISE_PROB:-0.3}"
+SEMANTIC_QUERIES="${SEMANTIC_QUERIES:-64}"
+GRAPH_GATE_INIT_BIAS="${GRAPH_GATE_INIT_BIAS:--2.0}"
+GEO_HEAD_DIM="${GEO_HEAD_DIM:-16}"
+
+echo "wan21_vace_dir=${WAN21_VACE_DIR}"
+echo "output_dir=${OUTPUT_DIR}"
+echo "latent_cache=${LATENT_CACHE_ROOT}"
+echo "num_steps=${NUM_STEPS}"
+echo "target_view_sequence=${TARGET_VIEW_SEQUENCE}"
+echo "graph_gate_init_bias=${GRAPH_GATE_INIT_BIAS}"
+echo "geo_head_dim=${GEO_HEAD_DIM}"
+
+srun /scratch/project/prj-02-phai-lab/lulin/longtail/trajcrafter/bin/python \
+  -m ray_wan.training.train_ray_p62 \
+  --config stage_a41_p62_vace_1p3b \
+  --output-dir "${OUTPUT_DIR}" \
+  --latent-cache-root "${LATENT_CACHE_ROOT}" \
+  --wan21-vace-dir "${WAN21_VACE_DIR}" \
+  --num-steps "${NUM_STEPS}" \
+  --num-workers "${NUM_WORKERS}" \
+  --device cuda:0 \
+  --front-condition-noise-prob "${FRONT_NOISE_PROB}" \
+  --neighbor-condition-noise-prob "${NEIGHBOR_NOISE_PROB}" \
+  --semantic-queries "${SEMANTIC_QUERIES}" \
+  --graph-gate-init-bias "${GRAPH_GATE_INIT_BIAS}" \
+  --geo-head-dim "${GEO_HEAD_DIM}" \
+  --target-view-sequence "${TARGET_VIEW_SEQUENCE}"

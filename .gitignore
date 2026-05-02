@@ -3,3 +3,19 @@ __pycache__/
 *.py[cod]
 
 Wan2.2/.git_upstream_backup/
+
+# Local data, checkpoints, logs, and training outputs.
+cache/
+checkpoints/
+logs/
+outputs/
+text_cache/
+wandb/
+
+# Large local package/export artifacts.
+packages/
+*.tar
+*.tar.gz
+*.tar.zst
+*.tgz
+*.zst

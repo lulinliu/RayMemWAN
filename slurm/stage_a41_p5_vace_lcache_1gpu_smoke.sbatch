@@ -1,0 +1,47 @@
+#!/bin/bash
+#SBATCH --job-name=raywan-p5-vace-1g-smoke
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --gres=gpu:H200:1
+#SBATCH --cpus-per-task=8
+#SBATCH --time=02:00:00
+#SBATCH --qos=high
+#SBATCH --output=logs/stage_a41_p5_vace_lcache_1g_smoke_%j.out
+#SBATCH --error=logs/stage_a41_p5_vace_lcache_1g_smoke_%j.err
+
+set -euo pipefail
+
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+export PYTHONUNBUFFERED=1
+
+cd /scratch/project/prj-02-phai-lab/lulin/longtail/Ray_WAN
+mkdir -p logs outputs
+export PYTHONPATH="$(pwd)${PYTHONPATH:+:${PYTHONPATH}}"
+
+WAN21_VACE_DIR="${WAN21_VACE_DIR:-checkpoints/Wan2.1-VACE-14B}"
+OUTPUT_DIR="${OUTPUT_DIR:-outputs/stage_a41_p5_vace_lcache_1g_smoke_${SLURM_JOB_ID}}"
+LATENT_CACHE_ROOT="${LATENT_CACHE_ROOT:-cache/latent_t41_stride4_v1}"
+NUM_STEPS="${NUM_STEPS:-2}"
+NUM_WORKERS="${NUM_WORKERS:-2}"
+SHARED_NOISE_ALPHA="${SHARED_NOISE_ALPHA:-0.5}"
+NUM_TARGETS="${NUM_TARGETS:-3}"
+
+echo "wan21_vace_dir=${WAN21_VACE_DIR}"
+echo "output_dir=${OUTPUT_DIR}"
+echo "latent_cache=${LATENT_CACHE_ROOT}"
+echo "num_steps=${NUM_STEPS}"
+echo "shared_noise_alpha=${SHARED_NOISE_ALPHA}"
+echo "num_targets=${NUM_TARGETS}"
+echo "cuda_visible_devices=${CUDA_VISIBLE_DEVICES:-unset}"
+
+srun /scratch/project/prj-02-phai-lab/lulin/longtail/trajcrafter/bin/python \
+  -m ray_wan.training.train_ray_p5 \
+  --config stage_a41_p5_vace \
+  --output-dir "${OUTPUT_DIR}" \
+  --latent-cache-root "${LATENT_CACHE_ROOT}" \
+  --wan21-vace-dir "${WAN21_VACE_DIR}" \
+  --num-steps "${NUM_STEPS}" \
+  --num-workers "${NUM_WORKERS}" \
+  --device cuda:0 \
+  --shared-noise-alpha "${SHARED_NOISE_ALPHA}" \
+  --num-targets "${NUM_TARGETS}"

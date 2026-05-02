@@ -106,6 +106,37 @@ Wan2.2-I2V 原生支持 "1 帧 anchor + 81 帧生成"，但 Ray_WAN 把 **front 
 - 训练时：front view 整段 σ=0、t=0、loss=0
 - 推理时：front view 整段在每个 denoise 步都被强制写回干净 latent
 
+Wan2.2-I2V 的 patch embedding 输入是 **36 channels**：
+
+```
+ch [0:16]   = noisy latent x
+ch [16:20]  = mask (4 ch, indicates anchor frames)
+ch [20:36]  = image_cond_latent (16 ch, VAE encode of conditioning video)
+```
+
+Ray_WAN 的 6-view NVS 扩展：
+
+```
+Front view (view 0):
+  noisy_x[0]            = z_all[:, 0]                       # already clean (σ=0)
+  mask[0]               = ones(4, T', lat_h, lat_w)         # entire clip is anchor
+  image_cond_latent[0]  = z_all[:, 0]                       # reuse front GT latent
+
+Target views (view 1..5):
+  noisy_x[v]            = (1-σ)·z_all[:, v] + σ·noise       # standard masked FM
+  mask[v]               = zeros(4, T', lat_h, lat_w)        # no anchor
+  image_cond_latent[v]  = blank_latent                      # global cached constant
+                          = VAE.encode(zeros(3, 81, H, W))
+```
+
+最终送入 `backbone.patch_embedding` 的输入：
+
+```
+input = concat([noisy_x, mask, image_cond_latent], dim=channel)
+      # (B, 6, 36, T'=21, lat_h, lat_w)
+      → reshape to (B*6, 36, T'=21, lat_h, lat_w)
+```
+
 backbone 不知道哪个视角是 cond / 哪个是 target。**6 个视角拼在 batch 维**送进 DiT，靠 per-view 的 timestep 和 cross-view attention 让它们对齐。
 
 ### 3.3 Checkpoint 路径
@@ -237,7 +268,12 @@ Plücker rays in vehicle frame (no_grad geometry, time-invariant):
   plucker             = broadcast over T'           # (B, 6, 21, 6, 30, 52)
 
 ──────────────  RayWanDiT.forward(expert, z_in, sigma, ..., plucker, view_ids)  ──────────────
-  patchify     : Conv3d (16 → 5120, kernel=stride=(1,2,2))
+  mask/image cond:
+    front  mask=ones,  image_cond_latent=z_all[:,0]
+    target mask=zeros, image_cond_latent=blank_latent
+    input_to_patch_embedding = concat([z_in, mask, image_cond_latent], dim=channel)
+
+  patchify     : Conv3d (36 → 5120, kernel=stride=(1,2,2))
   + PluckerMLP(6 → 256 → 5120)            # 加在 patch embedding 上
   + CamIDEmbed(6 × 5120)                  # 加在 patch embedding 上
   → hidden (B*6, S=21*30*52=32760, 5120)
@@ -268,6 +304,9 @@ T_rgb=81, latent T'=21, latent H/W=60×104, patch (1,2,2) → token grid 21×30�
 | `K`, `E` | (B, 6, 3, 3), (B, 6, 4, 4) |
 | `text_emb`, `text_mask` | (B, 256, 4096), (B, 256) |
 | `plucker` | (B, 6, 21, 6, 30, 52) |
+| `mask` | (B, 6, 4, 21, 60, 104) |
+| `image_cond_latent` | (B, 6, 16, 21, 60, 104) |
+| `input_to_patch_embedding` | (B, 6, 36, 21, 60, 104) |
 | `hidden` (after patchify) | (B*6, 32760, 5120) |
 | `v_pred` | (B, 6, 16, 21, 60, 104) |
 
@@ -1122,17 +1161,20 @@ Ray_WAN/
 
 ## 15. 实施顺序（给 coding agent 的指令）
 
-按以下 Phase 1-8 顺序写代码，**每完成一项跑对应的测试**：
+按以下 Phase 1-8 顺序写代码，分 3 个 checkpoint 停止汇报。每个 phase 完成后追加记录到 `docs/STAGE_LOG.md`；只在 checkpoint 停止等待用户继续。
 
-### Phase 1: Infrastructure
+### Checkpoint 1: Phases 1 → 2 → 3
+
+#### Phase 1: Infrastructure
 
 - Step 1.1 `ray_wan/` Python package skeleton
 - Step 1.2 `ray_wan/configs/default.py` dataclass configs
 - Step 1.3 `ray_wan/training/distributed.py` DDP helpers and engineering contract
 - Step 1.4 `ray_wan/training/schedulers.py` flow-match scheduler
 - Step 1.5 `ray_wan/training/losses/masked_flow_match.py` single-σ masked flow matching
+- Log "Phase 1 done" to `docs/STAGE_LOG.md`; continue immediately to Phase 2.
 
-### Phase 2: Data
+#### Phase 2: Data
 
 - Step 2.1 `ray_wan/data/rig_parquet.py`
 - Step 2.2 `ray_wan/data/video_io.py`
@@ -1141,37 +1183,49 @@ Ray_WAN/
 - Step 2.5 `ray_wan/data/multiview_dataset.py`
 - Step 2.6 `ray_wan/scripts/precompute_text_emb.py`
 - Step 2.7 `tests/test_dataset_loading.py`
+- Log "Phase 2 done" and test results to `docs/STAGE_LOG.md`; continue immediately to Phase 3.
 
-### Phase 3: Models — geometry + new modules
+#### Phase 3: Models — geometry + new modules
 
 - Step 3.1 `ray_wan/models/plucker.py`
 - Step 3.2 `ray_wan/models/camera_embed.py`
 - Step 3.3 `ray_wan/models/ray_cross_view_attention.py`
 - Step 3.4 `tests/test_camera_embed.py`, `tests/test_plucker.py`, `tests/test_ray_cross_view_attention.py`
+- Log "Phase 3 done" and test results to `docs/STAGE_LOG.md`.
+- Stop at Checkpoint 1 and report; wait for user to say "continue" before Phase 4.
 
-### Phase 4: Models — backbone + LoRA
+### Checkpoint 2: Phases 4 → 5
+
+#### Phase 4: Models — backbone + LoRA
 
 - Step 4.1 `ray_wan/models/wan_vae.py`
 - Step 4.2 `ray_wan/models/wan22_backbone.py`
 - Step 4.3 `ray_wan/models/wan22_lora.py`
 - Step 4.4 `ray_wan/models/ray_wan_dit.py`
 - Step 4.5 `tests/test_wan22_lora.py`, `tests/test_forward_smoke_cpu.py`
+- This is the first phase touching the real Wan2.2 backbone API; if the interface is unclear after reading `Wan2.2/wan/modules/model.py`, stop and ask rather than guess.
+- Log "Phase 4 done" and test results to `docs/STAGE_LOG.md`; continue immediately to Phase 5.
 
-### Phase 5: Training logic
+#### Phase 5: Training logic
 
 - Step 5.1 `ray_wan/training/forward_ray.py`
 - Step 5.2 `ray_wan/training/checkpoint.py`
 - Step 5.3 `ray_wan/training/train_ray.py`
 - Step 5.4 `ray_wan/configs/stage_a0.py`, `stage_a1.py`, `stage_b.py`
 - Step 5.5 `ray_wan/configs/smoke.py`
+- Log "Phase 5 done" to `docs/STAGE_LOG.md`.
+- Stop at Checkpoint 2 and report; wait for user to say "continue" before Phase 6.
 
-### Phase 6: Inference
+### Checkpoint 3: Phases 6 → 7 → 8
+
+#### Phase 6: Inference
 
 - Step 6.1 `ray_wan/inference/teacher.py`
 - Step 6.2 `ray_wan/inference/eval_metrics.py`
 - Step 6.3 `ray_wan/scripts/ray_shuffle_test.py`
+- Log "Phase 6 done" to `docs/STAGE_LOG.md`; continue immediately to Phase 7.
 
-### Phase 7: Sanity check entry + sbatch
+#### Phase 7: Sanity check entry + sbatch
 
 - Step 7.1 `ray_wan/scripts/sanity_check.py`
 - Step 7.2 `slurm/stage0_sanity.sbatch`
@@ -1179,12 +1233,14 @@ Ray_WAN/
 - Step 7.4 `slurm/stage_a0_8gpu.sbatch`
 - Step 7.5 `slurm/stage_a1_16gpu.sbatch`
 - Step 7.6 `slurm/stage_b_16gpu.sbatch`
+- Log "Phase 7 done" to `docs/STAGE_LOG.md`; continue immediately to Phase 8.
 
-### Phase 8: Smoke validation
+#### Phase 8: Smoke validation
 
 - Step 8.1 Run `ray_wan/scripts/sanity_check.py` up to step 5 locally when GPU is available
 - Step 8.2 Run `tests/test_forward_smoke_cpu.py`
-- Step 8.3 Report code complete, unit tests passing, and GPU sanity steps pending user execution
+- Step 8.3 Log "Phase 8 done" to `docs/STAGE_LOG.md`.
+- Stop at Checkpoint 3 and report final status.
 
 每完成一个文件：
 
