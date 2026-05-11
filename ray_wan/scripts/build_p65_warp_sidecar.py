@@ -199,6 +199,7 @@ def main():
     parser.add_argument("--max-uuids", type=int, default=-1, help="max uuids to scan; -1 for all")
     parser.add_argument("--uuid-stride", type=int, default=1, help="take every N-th UUID (for parallel sharding)")
     parser.add_argument("--uuid-offset", type=int, default=0, help="start at this offset within the stride")
+    parser.add_argument("--uuid", type=str, default=None, help="process exactly one UUID by name (V4 backfill mode); takes precedence over stride/offset")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--manifest", type=Path, default=None, help="optional jsonl manifest of (uuid, clip_id, status, elapsed_sec)")
     args = parser.parse_args()
@@ -208,13 +209,21 @@ def main():
     vae = load_wan21_vae(args.vae_path, dtype=torch.bfloat16, device=device)
 
     per_uuid_root = args.latent_cache_root / "per_uuid"
-    uuid_dirs = sorted([p for p in per_uuid_root.iterdir() if p.is_dir()])
-    # parallel sharding: each task picks every Nth UUID starting at offset
-    if args.uuid_stride > 1 or args.uuid_offset > 0:
-        uuid_dirs = uuid_dirs[args.uuid_offset::args.uuid_stride]
-        print(f"sharding: stride={args.uuid_stride} offset={args.uuid_offset} → {len(uuid_dirs)} UUIDs assigned")
-    if args.max_uuids > 0:
-        uuid_dirs = uuid_dirs[:args.max_uuids]
+    if args.uuid:
+        # V4 backfill mode: single UUID
+        target = per_uuid_root / args.uuid
+        if not target.is_dir():
+            print(f"[error] --uuid {args.uuid} not found at {target}")
+            return
+        uuid_dirs = [target]
+    else:
+        uuid_dirs = sorted([p for p in per_uuid_root.iterdir() if p.is_dir()])
+        # parallel sharding: each task picks every Nth UUID starting at offset
+        if args.uuid_stride > 1 or args.uuid_offset > 0:
+            uuid_dirs = uuid_dirs[args.uuid_offset::args.uuid_stride]
+            print(f"sharding: stride={args.uuid_stride} offset={args.uuid_offset} → {len(uuid_dirs)} UUIDs assigned")
+        if args.max_uuids > 0:
+            uuid_dirs = uuid_dirs[:args.max_uuids]
 
     n_done = 0
     t_total = time.time()

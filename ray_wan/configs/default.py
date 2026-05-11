@@ -128,7 +128,7 @@ class DataConfig:
 class LatentCacheConfig:
     use_latent_cache: bool = False
     latent_cache_root: Path | None = None
-    cache_version: str = "latent_t41_stride4_v1"
+    cache_version: str = os.environ.get("RAY_WAN_CACHE_VERSION", "latent_t41_stride4_v1")
     clip_length: int = 41
     front_stride: int = 4
     clips_per_uuid: int = 3

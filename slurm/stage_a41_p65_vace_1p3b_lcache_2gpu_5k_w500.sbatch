@@ -3,9 +3,9 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=2
 #SBATCH --gres=gpu:H200:2
-#SBATCH --cpus-per-task=8
+#SBATCH --cpus-per-task=4
 #SBATCH --mem=256G
-#SBATCH --time=10:00:00
+#SBATCH --time=06:00:00
 #SBATCH --qos=high
 #SBATCH --exclude=dgx002
 #SBATCH --output=logs/stage_a41_p65_vace_1p3b_lcache_2g_5k_%j.out
